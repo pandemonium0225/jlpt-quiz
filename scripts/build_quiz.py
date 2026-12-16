@@ -399,14 +399,51 @@ def clean_title(name):
     return head or name.strip()
 
 
-def collect_grammar(page_id, _pages=None, diagnostics=None):
-    """回傳 [{title, rules:[(接続, 例)], examples:[(日文, 中文)]}]"""
+def section_label(b):
+    """區段標題（問題解析／接續方式／例句…）的文字；不是區段標題則回 None。
+
+    早期筆記用 heading，現在的筆記把區段標題寫成「整段粗體」的段落。
+    日文例句一定含假名，所以只有「整段粗體且不含假名」才算標題，整句加粗的例句不受影響。
+    """
+    kind = b.get("type") or ""
+    if kind.startswith("heading_"):
+        return block_text(b).strip()
+    if kind != "paragraph":
+        return None
+    tokens = [t for t in block_rich(b) if rt_plain([t])]
+    text = block_text(b).strip()
+    if (tokens and all(t.get("annotations", {}).get("bold") for t in tokens)
+            and not re.search(r"[ぁ-んァ-ヴ]", FURIGANA.sub("", text))):
+        return text
+    return None
+
+
+def collect_grammar(page_id, _pages=None, diagnostics=None, title=""):
+    """回傳 [{title, rules:[(接続, 例)], examples:[(日文, 中文)]}]
+
+    文法點有三種寫法，可以混用：
+      - 子頁面：頁面標題就是文法點（「日文文法」現在只放子頁面清單，title 由上層傳入）
+      - 頁內以「【」開頭的 heading（早期全部寫在「日文文法」同一頁）
+      - 「🔹 ① 〜たら（…）」段落：合併頁裡的各個文法點，各自有問題解析／接續方式／例句；
+        合併頁本身（例：仮定の表現）只是總覽，不再把幾個文法點的接續表混成一則
+    """
     pages = set() if _pages is None else _pages
     key = page_id.replace("-", "")
     if key in pages:
         return []
     pages.add(key)
-    entries, cur, section = [], None, ""
+    entries, section, skip_quote = [], "", False
+    umbrellas = set()  # 拆成【】或 🔹 小節的上層項目；本身沒有內容是正常的，不列入診斷
+
+    def start(name, block_id=""):
+        anchor = "#" + block_id.replace("-", "") if block_id else ""
+        entry = {"title": name, "rules": [], "examples": [], "targets": {}, "source_texts": {},
+                 "example_ids": {}, "rule_ids": [], "source_url": "https://www.notion.so/" + key + anchor}
+        entries.append(entry)
+        return entry
+
+    page_entry = start(clean_title(title)) if clean_title(title) else None
+    cur = parent = page_entry
 
     def walk(pid, seen):
         key = pid.replace("-", "")
@@ -419,31 +456,40 @@ def collect_grammar(page_id, _pages=None, diagnostics=None):
                 yield from walk(block["id"], seen)
 
     for b in walk(page_id, set()):
-        t = b.get("type")
+        t = b.get("type") or ""
         if t == "child_page":
-            entries.extend(collect_grammar(b["id"], pages, diagnostics))
+            entries.extend(collect_grammar(b["id"], pages, diagnostics, b["child_page"].get("title", "")))
             continue
 
-        is_heading = bool(t) and t.startswith("heading_")
+        text = block_text(b).strip()
 
         # 文法點標題以「【」開頭；實際頁面是 heading_2，不依賴層級
-        if is_heading and block_text(b).strip().startswith("【"):
-            match = re.match(r"^【([^】]+)】", block_text(b).strip())
+        if t.startswith("heading_") and text.startswith("【"):
+            match = re.match(r"^【([^】]+)】", text)
             name = clean_title(match.group(1)) if match else ""
             if not name:
                 continue
-            cur = {"title": name, "rules": [], "examples": [], "targets": {}, "source_texts": {},
-                   "example_ids": {}, "rule_ids": [],
-                   "source_url": "https://www.notion.so/" + page_id.replace("-", "") + "#" + b["id"].replace("-", "")}
-            entries.append(cur)
+            if page_entry is not None:
+                umbrellas.add(id(page_entry))
+            cur = parent = start(name, b["id"])
             section = ""
             continue
+
+        # 合併頁的小節：「🔹 ① 〜たら（仮定・確定条件）」→「〜たら（仮定・確定条件）」
+        if (t in TEXT_BLOCKS or t.startswith("heading_")) and text.startswith("🔹"):
+            name = clean_title(re.sub(r"^[\s①-⑳]+", "", text[len("🔹"):]))
+            if name:
+                if parent is not None:
+                    umbrellas.add(id(parent))
+                cur = start(name, b["id"])
+                section = ""
+                continue
 
         if cur is None:
             continue
 
-        if is_heading:
-            head = block_text(b).strip()
+        head = section_label(b)
+        if head is not None:
             if "接続" in head or "接續" in head:
                 section = "rules"
             elif "例句" in head or "例文" in head:
@@ -475,7 +521,13 @@ def collect_grammar(page_id, _pages=None, diagnostics=None):
         if section == "examples":
             if t in TEXT_BLOCKS:
                 jp = block_text(b).strip()
-                if jp and re.search(r"[ぁ-んァ-ヴ]", FURIGANA.sub("", jp)):
+                skip_quote = jp.startswith(("×", "✗", "✕", "❌"))
+                if skip_quote:
+                    # 筆記用「×」標的是錯誤示範（例：×一生懸命練習した。ただし、試合に負けた。），
+                    # 不能當作有正解的例句；緊接的 📝 說明也一併略過，不接到上一句。
+                    diagnose(diagnostics, "negative_example", "grammar", source=cur["title"],
+                             source_url=cur["source_url"], text=jp)
+                elif jp and re.search(r"[ぁ-んァ-ヴ]", FURIGANA.sub("", jp)):
                     targets = marked_terms(block_rich(b), grammar=True, diagnostics=diagnostics,
                                            source=cur["title"], source_url=cur["source_url"], text=jp)
                     prepared = restore_punctuation(jp, protected=targets)
@@ -486,13 +538,15 @@ def collect_grammar(page_id, _pages=None, diagnostics=None):
                         cur["source_texts"][prepared] = "".join(
                             token.get("plain_text", token.get("text", {}).get("content", ""))
                             for token in block_rich(b))
+            elif t == "quote" and skip_quote:
+                skip_quote = False
             elif t == "quote" and cur["examples"]:
                 zh = block_text(b).strip().lstrip("📝").strip()
                 if zh and not cur["examples"][-1][1]:
                     cur["examples"][-1][1] = zh
 
     for e in entries:
-        if not e["rules"] and not e["examples"]:
+        if not e["rules"] and not e["examples"] and id(e) not in umbrellas:
             diagnose(diagnostics, "empty_grammar", "grammar", source=e["title"], source_url=e["source_url"])
     return [e for e in entries if e["rules"] or e["examples"]]
 
@@ -1159,6 +1213,10 @@ def main(argv=()):
             print("讀取日文文法…", file=sys.stderr)
             grammar = collect_grammar(GRAMMAR_ID, diagnostics=diagnostics)
             print("  取得 %d 則文法" % len(grammar), file=sys.stderr)
+            if not grammar:
+                # 筆記格式改變時曾整批讀到 0 則，網站默默只剩語彙題；寧可停下保留原網站。
+                raise ValueError("「日文文法」沒有解析出任何文法點；請確認子頁面已連線 integration，"
+                                 "且含「接續方式」或「例句」區段標題")
             print("讀取日文文章…", file=sys.stderr)
             vocab = collect_vocab(ARTICLES_ID, skip_ids=[GRAMMAR_ID], diagnostics=diagnostics)
             print("  取得 %d 個標記詞" % len(vocab), file=sys.stderr)

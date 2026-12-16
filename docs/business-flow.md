@@ -63,7 +63,7 @@ OpenAI
 
 ## 2. 主程式入口與整體順序
 
-來源：[build_quiz.main()](../scripts/build_quiz.py#L1094)。
+來源：[build_quiz.main()](../scripts/build_quiz.py#L1148)。
 
 ```bash
 python scripts/build_quiz.py --ai-review
@@ -195,7 +195,7 @@ state = {
 
 ## 4. 讀取與解析 Notion
 
-來源：[api_get() 與 children()](../scripts/build_quiz.py#L128)、[collect_vocab()](../scripts/build_quiz.py#L319)、[collect_grammar()](../scripts/build_quiz.py#L402)。
+來源：[api_get() 與 children()](../scripts/build_quiz.py#L128)、[collect_vocab()](../scripts/build_quiz.py#L319)、[collect_grammar()](../scripts/build_quiz.py#L421)。
 
 兩個來源入口不同，文法頁位於文章父頁之下：
 
@@ -203,9 +203,12 @@ state = {
 日文文章（ARTICLES_PAGE_ID）
 ├── Podcast 文章 A
 ├── Podcast 文章 B
-└── 日文文法（GRAMMAR_PAGE_ID）
-    ├── 【格助詞 を】
-    └── 【格助詞 に】
+└── 日文文法（GRAMMAR_PAGE_ID，只放子頁面清單）
+    ├── 格助詞（かくじょし）　を          ← 子頁面標題就是文法點
+    ├── 格助詞（かくじょし）　に
+    └── 仮定（かてい）の表現：たら・ば・と・なら
+        ├── 🔹 ① 〜たら（…）            ← 合併頁的每個小節各算一則
+        └── 🔹 ② 〜ば（…）
 ```
 
 讀文章時跳過文法頁，避免將文法內容再次當作文章語彙解析：
@@ -277,7 +280,7 @@ marked_terms(rich_text)
 
 ### 文法解析實例
 
-程式以 `【文法點】` 標題，以及「接續方式」「例句／例文」等區段辨識內容，不是把每個表格都當成接續表。
+程式以子頁面標題（或合併頁的 `🔹` 小節、舊式的 `【文法點】` 標題）辨識文法點，再以「接續方式」「例句／例文」等區段辨識內容，不是把每個表格都當成接續表。區段標題在筆記裡是整段粗體的段落，程式也接受 heading；「整段粗體且不含假名」才算標題，所以整句加粗的日文例句不受影響。
 
 實際保存的素材節錄：
 
@@ -311,7 +314,7 @@ marked_terms(rich_text)
 
 ## 5. 規則生成候選題
 
-來源：[build_questions()](../scripts/build_quiz.py#L844)、[blank_sentence()](../scripts/build_quiz.py#L737)。
+來源：[build_questions()](../scripts/build_quiz.py#L898)、[blank_sentence()](../scripts/build_quiz.py#L791)。
 
 題目先由規則生成，再交給 AI 審核：
 
@@ -374,7 +377,7 @@ question = {
 
 ## 6. 題目的四種識別
 
-來源：[候選題識別生成](../scripts/build_quiz.py#L1057)、[revision()](../scripts/quiz_report.py#L64)、[Batch cache_key()](../scripts/batch_review.py#L34)。
+來源：[候選題識別生成](../scripts/build_quiz.py#L1111)、[revision()](../scripts/quiz_report.py#L64)、[Batch cache_key()](../scripts/batch_review.py#L34)。
 
 | 識別 | 用途 |
 |---|---|
@@ -820,7 +823,7 @@ answer = "さっそく"
 
 ## 14. 固定每批題庫快照
 
-來源：[stage_snapshot() 與 finish_snapshot()](../scripts/batch_review.py#L113)、[main() 的 frozen 分支](../scripts/build_quiz.py#L1140)。
+來源：[stage_snapshot() 與 finish_snapshot()](../scripts/batch_review.py#L113)、[main() 的 frozen 分支](../scripts/build_quiz.py#L1195)。
 
 校驗通過後，程式保存當批素材與候選題：
 
@@ -848,7 +851,7 @@ state["candidate_snapshot"] = {
 
 ## 15. 版本比較與寫出題庫
 
-來源：[compare_banks()](../scripts/quiz_report.py#L69)、[發布判斷](../scripts/build_quiz.py#L1192)、[write_bank()](../scripts/build_quiz.py#L1079)。
+來源：[compare_banks()](../scripts/quiz_report.py#L69)、[發布判斷](../scripts/build_quiz.py#L1250)、[write_bank()](../scripts/build_quiz.py#L1133)。
 
 新舊題依序嘗試以下識別配對；只有無歧義的唯一配對才採用：
 
