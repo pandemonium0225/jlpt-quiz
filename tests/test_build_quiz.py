@@ -1,8 +1,9 @@
 import json
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from scripts import build_quiz as b
 from scripts.quiz_report import Diagnostics
@@ -208,6 +209,22 @@ class ParserTests(unittest.TestCase):
         reasons = [e['reason'] for e in diagnostics.events]
         self.assertNotIn('empty_grammar', reasons)
         self.assertIn('negative_example', reasons)
+
+    def test_rate_limit_waits_for_retry_after(self):
+        """Notion 429 要求等 10 秒時，不能只等 1 秒就重試到放棄。"""
+        limited = urllib.error.HTTPError('url', 429, 'rate_limited', {'Retry-After': '10'}, None)
+        ok = MagicMock()
+        ok.__enter__.return_value.read.return_value = b'{"results": [1]}'
+        with patch.object(b.urllib.request, 'urlopen', side_effect=[limited, limited, ok]), \
+             patch.object(b.time, 'sleep') as sleep:
+            self.assertEqual(b.api_get('/blocks/x/children'), {'results': [1]})
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [10, 10])
+        # 沒有 Retry-After 的 5xx 仍用指數退避。
+        busy = urllib.error.HTTPError('url', 503, 'busy', {}, None)
+        with patch.object(b.urllib.request, 'urlopen', side_effect=[busy, busy, ok]), \
+             patch.object(b.time, 'sleep') as sleep:
+            b.api_get('/blocks/x/children')
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [1, 2])
 
     def test_pagination(self):
         pages = [{'results': [1], 'has_more': True, 'next_cursor': 'next'},
