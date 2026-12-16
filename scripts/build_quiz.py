@@ -125,6 +125,22 @@ def sentences(text):
 # --------------------------------------------------------------------------
 # Notion API
 # --------------------------------------------------------------------------
+API_ATTEMPTS = 6
+
+
+def retry_delay(error, attempt):
+    """暫時性錯誤的等待秒數：指數退避，但 429 至少等到 Notion 指定的 Retry-After。
+
+    Notion 限流平均每秒約 3 次；文法改成逐一讀子頁面後請求變多，曾收到 retry_after 10 秒，
+    原本只等 1、2、4 秒就放棄，整次更新失敗。
+    """
+    try:
+        requested = float(error.headers.get("Retry-After", 0))
+    except (AttributeError, TypeError, ValueError):
+        requested = 0
+    return max(requested, 2 ** attempt)
+
+
 def api_get(path):
     req = urllib.request.Request(
         API + path,
@@ -134,18 +150,19 @@ def api_get(path):
             "Content-Type": "application/json",
         },
     )
-    for attempt in range(4):
+    for attempt in range(API_ATTEMPTS):
+        last = attempt == API_ATTEMPTS - 1
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
                 return json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
-            if e.code in (429, 502, 503, 504) and attempt < 3:
-                time.sleep(2 ** attempt)
+            if e.code in (429, 502, 503, 504) and not last:
+                time.sleep(retry_delay(e, attempt))
                 continue
             body = e.read().decode("utf-8", "replace")[:400]
             raise SystemExit("Notion API %s on %s\n%s" % (e.code, path, body))
         except urllib.error.URLError:
-            if attempt < 3:
+            if not last:
                 time.sleep(2 ** attempt)
                 continue
             raise

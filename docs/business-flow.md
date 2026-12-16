@@ -63,7 +63,7 @@ OpenAI
 
 ## 2. 主程式入口與整體順序
 
-來源：[build_quiz.main()](../scripts/build_quiz.py#L1148)。
+來源：[build_quiz.main()](../scripts/build_quiz.py#L1165)。
 
 ```bash
 python scripts/build_quiz.py --ai-review
@@ -195,7 +195,7 @@ state = {
 
 ## 4. 讀取與解析 Notion
 
-來源：[api_get() 與 children()](../scripts/build_quiz.py#L128)、[collect_vocab()](../scripts/build_quiz.py#L319)、[collect_grammar()](../scripts/build_quiz.py#L421)。
+來源：[api_get() 與 children()](../scripts/build_quiz.py#L144)、[collect_vocab()](../scripts/build_quiz.py#L336)、[collect_grammar()](../scripts/build_quiz.py#L438)。
 
 兩個來源入口不同，文法頁位於文章父頁之下：
 
@@ -314,7 +314,7 @@ marked_terms(rich_text)
 
 ## 5. 規則生成候選題
 
-來源：[build_questions()](../scripts/build_quiz.py#L898)、[blank_sentence()](../scripts/build_quiz.py#L791)。
+來源：[build_questions()](../scripts/build_quiz.py#L915)、[blank_sentence()](../scripts/build_quiz.py#L808)。
 
 題目先由規則生成，再交給 AI 審核：
 
@@ -377,7 +377,7 @@ question = {
 
 ## 6. 題目的四種識別
 
-來源：[候選題識別生成](../scripts/build_quiz.py#L1111)、[revision()](../scripts/quiz_report.py#L64)、[Batch cache_key()](../scripts/batch_review.py#L34)。
+來源：[候選題識別生成](../scripts/build_quiz.py#L1128)、[revision()](../scripts/quiz_report.py#L64)、[Batch cache_key()](../scripts/batch_review.py#L34)。
 
 | 識別 | 用途 |
 |---|---|
@@ -823,7 +823,7 @@ answer = "さっそく"
 
 ## 14. 固定每批題庫快照
 
-來源：[stage_snapshot() 與 finish_snapshot()](../scripts/batch_review.py#L113)、[main() 的 frozen 分支](../scripts/build_quiz.py#L1195)。
+來源：[stage_snapshot() 與 finish_snapshot()](../scripts/batch_review.py#L113)、[main() 的 frozen 分支](../scripts/build_quiz.py#L1212)。
 
 校驗通過後，程式保存當批素材與候選題：
 
@@ -851,7 +851,7 @@ state["candidate_snapshot"] = {
 
 ## 15. 版本比較與寫出題庫
 
-來源：[compare_banks()](../scripts/quiz_report.py#L69)、[發布判斷](../scripts/build_quiz.py#L1250)、[write_bank()](../scripts/build_quiz.py#L1133)。
+來源：[compare_banks()](../scripts/quiz_report.py#L69)、[發布判斷](../scripts/build_quiz.py#L1267)、[write_bank()](../scripts/build_quiz.py#L1150)。
 
 新舊題依序嘗試以下識別配對；只有無歧義的唯一配對才採用：
 
