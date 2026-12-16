@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts import build_quiz as b
+from scripts.quiz_report import Diagnostics
 
 
 def rich(text, bold=False):
@@ -150,6 +151,63 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(grammar[0]['rules'], [['名詞＋に', '学校に行く']])
         self.assertEqual(grammar[0]['examples'], [['学校に行く。', '去學校。']])
         self.assertEqual(grammar[0]['targets']['学校に行く。'], ['に'])
+
+    def test_subpages_with_bold_section_labels(self):
+        """「日文文法」只剩子頁面清單：子頁面標題就是文法點，區段標題是整段粗體的段落。"""
+        tree = {
+            'index': [block('callout', '索引：每則文法都是一個子頁面'),
+                      {'type': 'child_page', 'id': 'wo', 'has_children': True,
+                       'child_page': {'title': '格助詞（かくじょし）　を'}}],
+            'wo': [block('heading_4', '📅 2026-09-09'),
+                   block('paragraph', tokens=[rich('問題解析', True)]),
+                   block('paragraph', tokens=[rich('「を」標示'), rich('他動詞的直接受詞', True), rich('。')]),
+                   block('paragraph', tokens=[rich('接續方式', True)]),
+                   {'type': 'table', 'id': 'table', 'table': {'has_column_header': False}},
+                   block('paragraph', tokens=[rich('例句', True)]),
+                   block('paragraph', 'コーヒーを飲（の）みます。'), block('quote', '📝 喝咖啡。'),
+                   # 整句加粗的例句含假名，仍是例句而不是區段標題。
+                   block('paragraph', tokens=[rich('電車を降ります。', True)]), block('quote', '📝 下電車。')],
+            'table': [{'type': 'table_row', 'table_row': {'cells': [[rich('名詞＋を＋他動詞')], [rich('コーヒーを飲む')]]}}],
+        }
+        with patch.object(b, 'children', side_effect=lambda key: tree[key]):
+            grammar = b.collect_grammar('index')
+        self.assertEqual([g['title'] for g in grammar], ['格助詞　を'])
+        self.assertEqual(grammar[0]['rules'], [['名詞＋を＋他動詞', 'コーヒーを飲む']])
+        self.assertEqual(grammar[0]['examples'], [['コーヒーを飲（の）みます。', '喝咖啡。'],
+                                                  ['電車を降ります。', '下電車。']])
+        self.assertEqual(grammar[0]['source_url'], 'https://www.notion.so/wo')
+
+    def test_combined_page_splits_into_marked_subsections(self):
+        """合併頁的 🔹 小節各自是一則文法點；總覽表不是接續表，總覽本身也不列為空白文法點。"""
+        tree = {}
+
+        def table(ident, left, right):
+            tree[ident] = [{'type': 'table_row', 'table_row': {'cells': [[rich(left)], [rich(right)]]}}]
+            return {'type': 'table', 'id': ident, 'table': {'has_column_header': False}}
+
+        tree['index'] = [{'type': 'child_page', 'id': 'cond', 'has_children': True,
+                          'child_page': {'title': '仮定（かてい）の表現（ひょうげん）：たら・ば'}}]
+        tree['cond'] = [
+            block('paragraph', tokens=[rich('總覽', True)]), table('overview', 'たら', '一般的「如果」'),
+            block('paragraph', tokens=[rich('🔹 '), rich('① 〜たら（仮定（かてい））', True)], ident='tara'),
+            block('paragraph', tokens=[rich('接續方式', True)]), table('t1', '動詞た形＋ら', '来たら'),
+            block('paragraph', tokens=[rich('例句', True)]), block('paragraph', '日本に来たら、連絡します。'),
+            block('paragraph', tokens=[rich('🔹 '), rich('② 〜ば（仮定条件）', True)], ident='ba'),
+            block('paragraph', tokens=[rich('接續方式', True)]), table('t2', '動詞ば形', '行けば'),
+            block('paragraph', tokens=[rich('例句', True)]), block('paragraph', '春になれば、桜が咲く。'),
+            # 「×」是錯誤示範，不出題；它的 📝 說明也不能接到上一句。
+            block('paragraph', '×駅に着けば、電話してください。'), block('quote', '📝 （錯誤）要改用たら。'),
+        ]
+        diagnostics = Diagnostics()
+        with patch.object(b, 'children', side_effect=lambda key: tree[key]):
+            grammar = b.collect_grammar('index', diagnostics=diagnostics)
+        self.assertEqual([g['title'] for g in grammar], ['〜たら（仮定）', '〜ば（仮定条件）'])
+        self.assertEqual(grammar[0]['rules'], [['動詞た形＋ら', '来たら']])
+        self.assertEqual(grammar[1]['examples'], [['春になれば、桜が咲く。', '']])
+        self.assertEqual(grammar[1]['source_url'], 'https://www.notion.so/cond#ba')
+        reasons = [e['reason'] for e in diagnostics.events]
+        self.assertNotIn('empty_grammar', reasons)
+        self.assertIn('negative_example', reasons)
 
     def test_pagination(self):
         pages = [{'results': [1], 'has_more': True, 'next_cursor': 'next'},
@@ -372,6 +430,19 @@ class QuestionTests(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     b.main(['--report-dir', str(Path(directory) / 'report')])
             self.assertEqual(out.read_text(encoding='utf-8'), previous)
+
+    def test_no_grammar_points_stops_before_publishing(self):
+        """筆記格式變動讓文法讀到 0 則時，停止而不是默默發布只有語彙題的網站。"""
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / 'quiz.json'
+            with patch.multiple(b, TOKEN='test', ARTICLES_ID='articles', GRAMMAR_ID='grammar', OUT=str(out)), \
+                 patch.object(b, 'collect_grammar', return_value=[]), \
+                 patch.object(b, 'collect_vocab', return_value=self.vocab()) as vocab:
+                with self.assertRaises(SystemExit) as raised:
+                    b.main(['--report-dir', str(Path(directory) / 'report')])
+            self.assertIn('日文文法', str(raised.exception))
+            vocab.assert_not_called()
+            self.assertFalse(out.exists())
 
 
 if __name__ == '__main__':

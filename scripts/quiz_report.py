@@ -16,6 +16,7 @@ REASONS = {
     "context_missing": "挖空後缺少日文語境",
     "rule_incomplete": "接續表缺少接續描述或例子",
     "empty_grammar": "文法點沒有可讀取的接續表或例句",
+    "negative_example": "例句標為錯誤示範（×），不出題",
     "unknown_word_form": "無法辨識詞形",
     "blank_unavailable": "挖空位置不唯一或無法完整挖空",
     "grammar_target_missing": "無法從標記或標題取得考點",
